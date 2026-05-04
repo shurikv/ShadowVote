@@ -1,0 +1,383 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #0a0a0f;
+  color: #e0e0e8;
+  min-height: 100vh;
+}
+
+.app {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+
+/* Header */
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.5rem 0;
+  border-bottom: 1px solid #1a1a2e;
+}
+
+.logo h1 {
+  font-size: 1.5rem;
+  background: linear-gradient(135deg, #7c3aed, #06b6d4);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.tagline {
+  font-size: 0.75rem;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+/* Connect prompt */
+.connect-prompt {
+  text-align: center;
+  padding: 6rem 2rem;
+}
+
+.connect-prompt h2 {
+  font-size: 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.connect-prompt p {
+  color: #9ca3af;
+}
+
+/* Dashboard */
+.dashboard {
+  padding: 2rem 0;
+}
+
+.dashboard-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 1.5rem;
+}
+
+.dashboard-header h2 {
+  font-size: 1.25rem;
+}
+
+.dao-address {
+  font-size: 0.75rem;
+  color: #6b7280;
+  font-family: monospace;
+  margin-top: 0.25rem;
+}
+
+.dashboard-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Buttons */
+.btn {
+  padding: 0.5rem 1rem;
+  border: none;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.btn:hover {
+  opacity: 0.85;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: #7c3aed;
+  color: white;
+}
+
+.btn-secondary {
+  background: #1f2937;
+  color: #d1d5db;
+}
+
+.btn-vote {
+  background: #059669;
+  color: white;
+  width: 100%;
+  padding: 0.75rem;
+  font-size: 1rem;
+}
+
+.btn-finalize {
+  background: #d97706;
+  color: white;
+  width: 100%;
+  padding: 0.75rem;
+}
+
+/* Loading / empty */
+.loading,
+.empty {
+  text-align: center;
+  padding: 3rem;
+  color: #6b7280;
+}
+
+/* Proposals grid */
+.proposals-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* Proposal card */
+.proposal-card {
+  background: #111827;
+  border: 1px solid #1f2937;
+  border-radius: 0.75rem;
+  padding: 1.5rem;
+}
+
+.proposal-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 1rem;
+}
+
+.proposal-card-header h3 {
+  font-size: 1.1rem;
+}
+
+.status-badge {
+  font-size: 0.7rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 1rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.status-badge.active {
+  background: #064e3b;
+  color: #34d399;
+}
+
+.status-badge.finalized {
+  background: #1e1b4b;
+  color: #a78bfa;
+}
+
+.proposal-description {
+  color: #9ca3af;
+  font-size: 0.875rem;
+  margin-bottom: 1rem;
+}
+
+.proposal-meta {
+  display: flex;
+  gap: 1.5rem;
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin-bottom: 1rem;
+}
+
+/* Vote panel */
+.vote-panel {
+  border-top: 1px solid #1f2937;
+  padding-top: 1rem;
+  margin-top: 0.5rem;
+}
+
+.vote-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.vote-option {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  background: #1a1a2e;
+  border: 1px solid #2d2d44;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.vote-option:hover {
+  border-color: #7c3aed;
+}
+
+.vote-option.selected {
+  border-color: #7c3aed;
+  background: #1a1033;
+}
+
+.vote-option input[type="radio"] {
+  accent-color: #7c3aed;
+}
+
+.vote-status {
+  text-align: center;
+  padding: 0.75rem;
+  font-size: 0.875rem;
+  color: #9ca3af;
+}
+
+/* Results chart */
+.results-chart {
+  border-top: 1px solid #1f2937;
+  padding-top: 1rem;
+  margin-top: 0.5rem;
+}
+
+.results-chart h4 {
+  font-size: 0.875rem;
+  margin-bottom: 0.75rem;
+  color: #9ca3af;
+}
+
+.result-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.result-label {
+  width: 80px;
+  font-size: 0.8rem;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-bar-track {
+  flex: 1;
+  height: 24px;
+  background: #1a1a2e;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.result-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #7c3aed, #06b6d4);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+  min-width: 2px;
+}
+
+.result-count {
+  width: 40px;
+  font-size: 0.8rem;
+  color: #9ca3af;
+  font-family: monospace;
+}
+
+/* Create proposal form */
+.create-form {
+  background: #111827;
+  border: 1px solid #1f2937;
+  border-radius: 0.75rem;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.create-form h3 {
+  margin-bottom: 1rem;
+}
+
+.form-group {
+  margin-bottom: 1rem;
+}
+
+.form-group label {
+  display: block;
+  font-size: 0.8rem;
+  color: #9ca3af;
+  margin-bottom: 0.3rem;
+}
+
+.form-group input,
+.form-group textarea {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  background: #0a0a0f;
+  border: 1px solid #2d2d44;
+  border-radius: 0.5rem;
+  color: #e0e0e8;
+  font-size: 0.875rem;
+  font-family: inherit;
+}
+
+.form-group textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+.options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.option-row {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.option-row input {
+  flex: 1;
+}
+
+.option-row button {
+  padding: 0.4rem 0.6rem;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 0.375rem;
+  color: #9ca3af;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.add-option-btn {
+  margin-top: 0.4rem;
+  padding: 0.4rem 0.75rem;
+  background: transparent;
+  border: 1px dashed #374151;
+  border-radius: 0.375rem;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.add-option-btn:hover {
+  border-color: #7c3aed;
+  color: #7c3aed;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
