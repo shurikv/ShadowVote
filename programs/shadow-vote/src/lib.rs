@@ -164,7 +164,7 @@ pub mod shadow_vote {
         ctx: Context<RevealResultsCallback>,
         output: SignedComputationOutputs<RevealResultsOutput>,
     ) -> Result<()> {
-        let result = output
+        let counts = output
             .verify_output(
                 &ctx.accounts.cluster_account,
                 &ctx.accounts.computation_account,
@@ -173,7 +173,7 @@ pub mod shadow_vote {
             .field_0;
 
         let proposal = &mut ctx.accounts.proposal;
-        proposal.results = result.field_0;
+        proposal.results = counts;
         proposal.status = ProposalStatus::Finalized;
         Ok(())
     }

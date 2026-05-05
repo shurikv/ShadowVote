@@ -64,12 +64,11 @@ export function useArcium(
     const nonce = new Uint8Array(randomBytes(16));
     const cipher = new RescueCipher(sharedSecret);
 
-    const choiceCt = cipher.encrypt([BigInt(choice)], nonce);
-    const weightCt = cipher.encrypt([weight], nonce);
+    const voteCt = cipher.encrypt([BigInt(choice), weight], nonce);
 
     return {
-      choiceCiphertext: padTo(Array.from(choiceCt[0]), 32),
-      weightCiphertext: padTo(Array.from(weightCt[0]), 32),
+      choiceCiphertext: padTo(Array.from(voteCt[0]), 32),
+      weightCiphertext: padTo(Array.from(voteCt[1]), 32),
       publicKey: Array.from(encKeys.publicKey),
       nonce: Array.from(nonce),
     };

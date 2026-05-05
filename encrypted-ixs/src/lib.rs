@@ -28,7 +28,9 @@ mod circuits {
     }
 
     /// Add an encrypted vote to the encrypted tally.
-    /// Oblivious indexing: iterates all 10 slots, both branches execute (MPC privacy).
+    /// Oblivious select pattern: each slot conditionally takes the incremented
+    /// or unchanged value based on the secret comparison. Arcis lowers this to
+    /// an MPC mux so the choice never leaks.
     #[instruction]
     pub fn add_vote(
         vote_ctxt: Enc<Shared, VotePayload>,
@@ -37,12 +39,12 @@ mod circuits {
         let vote = vote_ctxt.to_arcis();
         let mut tally = tally_ctxt.to_arcis();
 
-        // Oblivious scan: secret choice means both branches always execute.
-        // Arcis selects the correct result based on the encrypted condition.
         for i in 0..10 {
-            if i as u8 == vote.choice {
-                tally.counts[i] += vote.amount;
-            }
+            tally.counts[i] = if i as u8 == vote.choice {
+                tally.counts[i] + vote.amount
+            } else {
+                tally.counts[i]
+            };
         }
 
         tally_ctxt.owner.from_arcis(tally)
@@ -51,7 +53,12 @@ mod circuits {
     /// Decrypt the final tally and return plaintext vote counts.
     /// Called after voting deadline via finalize_proposal → queue_computation.
     #[instruction]
-    pub fn reveal_results(tally_ctxt: Enc<Mxe, Tally>) -> Tally {
-        tally_ctxt.to_arcis().reveal()
+    pub fn reveal_results(tally_ctxt: Enc<Mxe, Tally>) -> [u64; 10] {
+        let tally = tally_ctxt.to_arcis();
+        let mut results = [0u64; 10];
+        for i in 0..10 {
+            results[i] = tally.counts[i].reveal();
+        }
+        results
     }
 }

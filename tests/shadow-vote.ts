@@ -4,10 +4,13 @@ import { ShadowVote } from "../target/types/shadow_vote";
 import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { expect } from "chai";
 import { randomBytes, createHash } from "crypto";
+import { readFileSync } from "fs";
+import path from "path";
 import nacl from "tweetnacl";
 import {
   awaitComputationFinalization,
   getArciumEnv,
+  getArciumProgramId,
   getCompDefAccOffset,
   RescueCipher,
   getMXEAccAddress,
@@ -18,19 +21,40 @@ import {
   getComputationAccAddress,
   getMXEPublicKey,
   getClusterAccAddress,
+  getFeePoolAccAddress,
+  getClockAccAddress,
+  uploadCircuit,
 } from "@arcium-hq/client";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
+const LUT_PROGRAM_ID = new PublicKey(
+  "AddressLookupTab1e1111111111111111111111111"
+);
+// MXE LUT is created at genesis by `arcium test`; this is its fixed address
+// in the localnet fixture (artifacts/mxe_lut_acc.json).
+const MXE_LUT_ADDRESS = new PublicKey(
+  "321ePuwEj5AJLSTHYYA21a6VJowrdTtAuqkvARnJAEf2"
+);
+
 function randomComputationOffset(): anchor.BN {
   return new anchor.BN(randomBytes(8));
 }
 
 /**
- * Derive an X25519 keypair deterministically from a Solana keypair.
- * Signs a fixed message, hashes the signature, and uses the first 32 bytes.
+ * Convert the 4-byte little-endian Uint8Array returned by `getCompDefAccOffset`
+ * into a u32 number for `getCompDefAccAddress`.
+ */
+function compDefOffsetU32(circuitName: string): number {
+  const bytes = getCompDefAccOffset(circuitName);
+  return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
+}
+
+/**
+ * Derive an X25519 keypair deterministically from a Solana keypair so that the
+ * same wallet always derives the same encryption keys across test runs.
  */
 function deriveEncryptionKeypair(wallet: Keypair): {
   publicKey: Uint8Array;
@@ -44,10 +68,6 @@ function deriveEncryptionKeypair(wallet: Keypair): {
   return { publicKey, privateKey };
 }
 
-/**
- * Encrypt a vote payload (choice + weight) using RescueCipher with
- * the shared secret between the client and MXE.
- */
 function encryptVote(
   choice: number,
   weight: bigint,
@@ -55,22 +75,16 @@ function encryptVote(
   nonce: Uint8Array
 ): { choiceCiphertext: number[]; weightCiphertext: number[] } {
   const cipher = new RescueCipher(sharedSecret);
-  const choiceCt = cipher.encrypt([BigInt(choice)], nonce);
-  const weightCt = cipher.encrypt([weight], nonce);
+  const voteCt = cipher.encrypt([BigInt(choice), weight], nonce);
   return {
-    choiceCiphertext: Array.from(choiceCt[0]),
-    weightCiphertext: Array.from(weightCt[0]),
+    choiceCiphertext: Array.from(voteCt[0]),
+    weightCiphertext: Array.from(voteCt[1]),
   };
 }
 
-/**
- * Pad or trim a number array to exactly `len` bytes.
- */
 function toBytes(arr: number[], len: number): number[] {
   const out = new Array(len).fill(0);
-  for (let i = 0; i < Math.min(arr.length, len); i++) {
-    out[i] = arr[i];
-  }
+  for (let i = 0; i < Math.min(arr.length, len); i++) out[i] = arr[i];
   return out;
 }
 
@@ -85,109 +99,107 @@ describe("shadow-vote", () => {
   const program = anchor.workspace.ShadowVote as Program<ShadowVote>;
   const payer = (provider.wallet as anchor.Wallet).payer;
 
-  // Arcium environment addresses (resolved in before())
-  let arciumEnv: Awaited<ReturnType<typeof getArciumEnv>>;
+  // Resolved in before()
+  let clusterOffset: number;
   let mxeAddress: PublicKey;
   let mxePublicKey: Uint8Array;
   let mempoolAddress: PublicKey;
   let executingPoolAddress: PublicKey;
   let clusterAddress: PublicKey;
+  let feePoolAddress: PublicKey;
+  let clockAddress: PublicKey;
+  let arciumProgramId: PublicKey;
 
-  // DAOs and proposals created during tests
+  // DAOs and proposals
   let daoConfigPDA: PublicKey;
-  let daoConfigBump: number;
 
-  // Sign PDA (shared across all Arcium instructions)
-  const SIGN_PDA_SEED = Buffer.from("sign");
+  // Sign PDA shared across all Arcium instructions on this program
+  const SIGN_PDA_SEED = Buffer.from("ArciumSignerAccount");
   let signPDA: PublicKey;
 
   before(async () => {
-    // Resolve Arcium environment
-    arciumEnv = await getArciumEnv(provider, program.programId);
+    const env = getArciumEnv();
+    clusterOffset = env.arciumClusterOffset;
+
+    arciumProgramId = getArciumProgramId();
     mxeAddress = getMXEAccAddress(program.programId);
-    mxePublicKey = await getMXEPublicKey(provider, program.programId);
-    mempoolAddress = getMempoolAccAddress(mxeAddress);
-    executingPoolAddress = getExecutingPoolAccAddress(mxeAddress);
-    clusterAddress = getClusterAccAddress(mxeAddress);
+
+    // The MXE keygen is bootstrapped by `arcium test` *after* the validator
+    // and arx nodes come online; the public key only lands on-chain once the
+    // MPC keygen finalizes. Poll a generous window before giving up.
+    const deadline = Date.now() + 180_000;
+    while (true) {
+      const key = await getMXEPublicKey(provider, program.programId);
+      if (key) {
+        mxePublicKey = key;
+        break;
+      }
+      if (Date.now() > deadline) {
+        throw new Error("MXE public key not provisioned within 180s");
+      }
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+
+    mempoolAddress = getMempoolAccAddress(clusterOffset);
+    executingPoolAddress = getExecutingPoolAccAddress(clusterOffset);
+    clusterAddress = getClusterAccAddress(clusterOffset);
+    feePoolAddress = getFeePoolAccAddress();
+    clockAddress = getClockAccAddress();
 
     [signPDA] = PublicKey.findProgramAddressSync(
       [SIGN_PDA_SEED],
       program.programId
     );
 
-    // Derive DAO PDA
-    [daoConfigPDA, daoConfigBump] = PublicKey.findProgramAddressSync(
+    [daoConfigPDA] = PublicKey.findProgramAddressSync(
       [Buffer.from("dao"), payer.publicKey.toBuffer()],
       program.programId
     );
 
-    // Initialize computation definitions (one-time setup)
+    // One-time comp_def init for each encrypted instruction. After init, the
+    // raw circuit binary still has to be uploaded chunk-by-chunk and the comp
+    // def has to be finalized; uploadCircuit() does both.
     console.log("Initializing computation definitions...");
+    for (const [name, method] of [
+      ["init_tally", "initInitTallyCompDef"],
+      ["add_vote", "initAddVoteCompDef"],
+      ["reveal_results", "initRevealResultsCompDef"],
+    ] as const) {
+      const compDefAddr = getCompDefAccAddress(
+        program.programId,
+        compDefOffsetU32(name)
+      );
+      await (program.methods as any)[method]()
+        .accounts({
+          payer: payer.publicKey,
+          mxeAccount: mxeAddress,
+          compDefAccount: compDefAddr,
+          addressLookupTable: MXE_LUT_ADDRESS,
+          lutProgram: LUT_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          arciumProgram: arciumProgramId,
+        })
+        .signers([payer])
+        .rpc();
 
-    const initTallyCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("init_tally"),
-      program.programId
-    );
-    const addVoteCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("add_vote"),
-      program.programId
-    );
-    const revealResultsCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("reveal_results"),
-      program.programId
-    );
-
-    await program.methods
-      .initInitTallyCompDef()
-      .accounts({
-        payer: payer.publicKey,
-        signPdaAccount: signPDA,
-        mxeAccount: mxeAddress,
-        compDefAccount: initTallyCompDef,
-        systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
-      })
-      .signers([payer])
-      .rpc();
-
-    await program.methods
-      .initAddVoteCompDef()
-      .accounts({
-        payer: payer.publicKey,
-        signPdaAccount: signPDA,
-        mxeAccount: mxeAddress,
-        compDefAccount: addVoteCompDef,
-        systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
-      })
-      .signers([payer])
-      .rpc();
-
-    await program.methods
-      .initRevealResultsCompDef()
-      .accounts({
-        payer: payer.publicKey,
-        signPdaAccount: signPDA,
-        mxeAccount: mxeAddress,
-        compDefAccount: revealResultsCompDef,
-        systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
-      })
-      .signers([payer])
-      .rpc();
-
-    console.log("Computation definitions initialized.");
+      const rawCircuit = readFileSync(
+        path.resolve(__dirname, "..", "build", `${name}.arcis`)
+      );
+      await uploadCircuit(
+        provider,
+        name,
+        program.programId,
+        new Uint8Array(rawCircuit),
+        false
+      );
+      console.log(`  initialized + uploaded comp_def: ${name}`);
+    }
   });
 
   // -----------------------------------------------------------------------
-  // Test: Initialize DAO
-  // -----------------------------------------------------------------------
   it("Initializes a DAO", async () => {
     await program.methods
-      .initDao(
-        PublicKey.default, // no token gating
-        new anchor.BN(10) // 10-second minimum voting period
-      )
+      .initDao(PublicKey.default, new anchor.BN(10))
       .accounts({
         authority: payer.publicKey,
         daoConfig: daoConfigPDA,
@@ -200,17 +212,11 @@ describe("shadow-vote", () => {
     expect(dao.authority.toBase58()).to.equal(payer.publicKey.toBase58());
     expect(dao.proposalCount.toNumber()).to.equal(0);
     expect(dao.minVotingPeriod.toNumber()).to.equal(10);
-    console.log("DAO initialized:", daoConfigPDA.toBase58());
   });
 
   // -----------------------------------------------------------------------
-  // Test: Create proposal → vote × 3 → finalize → verify results
-  // -----------------------------------------------------------------------
-  it("Full voting cycle: create, vote, finalize", async () => {
-    // --- Create proposal ---
-    const computationOffset = randomComputationOffset();
+  it("Full voting cycle: create, vote x3, finalize, verify results", async () => {
     const proposalId = new anchor.BN(0);
-
     const [proposalPDA] = PublicKey.findProgramAddressSync(
       [
         Buffer.from("proposal"),
@@ -220,48 +226,47 @@ describe("shadow-vote", () => {
       program.programId
     );
 
+    const initTallyOffset = compDefOffsetU32("init_tally");
     const initTallyCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("init_tally"),
-      program.programId
-    );
-    const computationAddress = getComputationAccAddress(
-      computationOffset,
-      mxeAddress
+      program.programId,
+      initTallyOffset
     );
 
-    console.log("Creating proposal...");
+    const createCompOffset = randomComputationOffset();
+    const createCompAddr = getComputationAccAddress(
+      clusterOffset,
+      createCompOffset
+    );
+
     await program.methods
       .createProposal(
-        computationOffset,
+        createCompOffset,
         "Best Color?",
         "Vote for your favorite color.",
         ["Red", "Green", "Blue"],
-        new anchor.BN(30) // 30 second voting period
+        new anchor.BN(30)
       )
       .accounts({
         payer: payer.publicKey,
-        signPdaAccount: signPDA,
         mxeAccount: mxeAddress,
         mempoolAccount: mempoolAddress,
         executingPool: executingPoolAddress,
-        computationAccount: computationAddress,
+        computationAccount: createCompAddr,
         compDefAccount: initTallyCompDef,
         clusterAccount: clusterAddress,
-        poolAccount: arciumEnv.feePoolAddress,
-        arciumClock: arciumEnv.clockAddress,
+        poolAccount: feePoolAddress,
+        clockAccount: clockAddress,
         systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
+        arciumProgram: arciumProgramId,
         daoConfig: daoConfigPDA,
         proposal: proposalPDA,
       })
       .signers([payer])
       .rpc();
 
-    // Wait for init_tally callback
-    console.log("Waiting for init_tally MPC computation...");
     await awaitComputationFinalization(
       provider,
-      computationOffset,
+      createCompOffset,
       program.programId,
       "confirmed"
     );
@@ -272,16 +277,12 @@ describe("shadow-vote", () => {
     expect(proposal.options).to.deep.equal(["Red", "Green", "Blue"]);
     expect(proposal.numOptions).to.equal(3);
     expect(proposal.totalVotes.toNumber()).to.equal(0);
-    console.log("Proposal created and tally initialized.");
 
-    // --- Cast 3 votes ---
     const voters = [
-      { wallet: payer, choice: 0, weight: 1n },        // Red
-      { wallet: Keypair.generate(), choice: 1, weight: 1n }, // Green
-      { wallet: Keypair.generate(), choice: 2, weight: 1n }, // Blue
+      { wallet: payer, choice: 0, weight: 1n },
+      { wallet: Keypair.generate(), choice: 1, weight: 1n },
+      { wallet: Keypair.generate(), choice: 2, weight: 1n },
     ];
-
-    // Airdrop SOL to generated voters
     for (const v of voters.slice(1)) {
       const sig = await provider.connection.requestAirdrop(
         v.wallet.publicKey,
@@ -290,22 +291,23 @@ describe("shadow-vote", () => {
       await provider.connection.confirmTransaction(sig, "confirmed");
     }
 
+    const addVoteOffset = compDefOffsetU32("add_vote");
     const addVoteCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("add_vote"),
-      program.programId
+      program.programId,
+      addVoteOffset
     );
 
     for (const v of voters) {
-      const voteOffset = randomComputationOffset();
-      const voteCompAddr = getComputationAccAddress(voteOffset, mxeAddress);
+      const voteCompOffset = randomComputationOffset();
+      const voteCompAddr = getComputationAccAddress(
+        clusterOffset,
+        voteCompOffset
+      );
 
-      // Derive encryption keys
       const { publicKey: encPub, privateKey: encPriv } =
         deriveEncryptionKeypair(v.wallet);
       const sharedSecret = x25519.getSharedSecret(encPriv, mxePublicKey);
       const nonce = new Uint8Array(randomBytes(16));
-
-      // Encrypt vote
       const { choiceCiphertext, weightCiphertext } = encryptVote(
         v.choice,
         v.weight,
@@ -322,13 +324,9 @@ describe("shadow-vote", () => {
         program.programId
       );
 
-      console.log(
-        `Casting vote: choice=${v.choice} from ${v.wallet.publicKey.toBase58().slice(0, 8)}...`
-      );
-
       await program.methods
         .castVote(
-          voteOffset,
+          voteCompOffset,
           proposalId,
           toBytes(choiceCiphertext, 32),
           toBytes(weightCiphertext, 32),
@@ -337,29 +335,27 @@ describe("shadow-vote", () => {
         )
         .accounts({
           payer: v.wallet.publicKey,
-          signPdaAccount: signPDA,
           mxeAccount: mxeAddress,
           mempoolAccount: mempoolAddress,
           executingPool: executingPoolAddress,
           computationAccount: voteCompAddr,
           compDefAccount: addVoteCompDef,
           clusterAccount: clusterAddress,
-          poolAccount: arciumEnv.feePoolAddress,
-          arciumClock: arciumEnv.clockAddress,
+          poolAccount: feePoolAddress,
+          clockAccount: clockAddress,
           systemProgram: SystemProgram.programId,
-          arciumProgram: arciumEnv.arciumProgramId,
+          arciumProgram: arciumProgramId,
           daoConfig: daoConfigPDA,
           proposal: proposalPDA,
           voteReceipt: receiptPDA,
-          voterTokenAccount: SystemProgram.programId, // dummy — no token gating
+          voterTokenAccount: SystemProgram.programId,
         })
         .signers([v.wallet])
         .rpc();
 
-      // Wait for add_vote callback
       await awaitComputationFinalization(
         provider,
-        voteOffset,
+        voteCompOffset,
         program.programId,
         "confirmed"
       );
@@ -367,51 +363,43 @@ describe("shadow-vote", () => {
 
     proposal = await program.account.proposal.fetch(proposalPDA);
     expect(proposal.totalVotes.toNumber()).to.equal(3);
-    console.log("All 3 votes cast.");
 
-    // --- Wait for deadline and finalize ---
-    console.log("Waiting for voting deadline...");
-    // Sleep until deadline passes (30 seconds + buffer)
-    const now = Math.floor(Date.now() / 1000);
+    // Wait for the deadline to pass before finalize.
     const deadline = proposal.deadline.toNumber();
+    const now = Math.floor(Date.now() / 1000);
     const sleepMs = Math.max(0, (deadline - now + 2) * 1000);
-    if (sleepMs > 0) {
-      await new Promise((r) => setTimeout(r, sleepMs));
-    }
+    if (sleepMs > 0) await new Promise((r) => setTimeout(r, sleepMs));
 
     const finalizeOffset = randomComputationOffset();
     const finalizeCompAddr = getComputationAccAddress(
-      finalizeOffset,
-      mxeAddress
+      clusterOffset,
+      finalizeOffset
     );
     const revealCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("reveal_results"),
-      program.programId
+      program.programId,
+      compDefOffsetU32("reveal_results")
     );
 
-    console.log("Finalizing proposal...");
     await program.methods
       .finalizeProposal(finalizeOffset, proposalId)
       .accounts({
         payer: payer.publicKey,
-        signPdaAccount: signPDA,
         mxeAccount: mxeAddress,
         mempoolAccount: mempoolAddress,
         executingPool: executingPoolAddress,
         computationAccount: finalizeCompAddr,
         compDefAccount: revealCompDef,
         clusterAccount: clusterAddress,
-        poolAccount: arciumEnv.feePoolAddress,
-        arciumClock: arciumEnv.clockAddress,
+        poolAccount: feePoolAddress,
+        clockAccount: clockAddress,
         systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
+        arciumProgram: arciumProgramId,
         daoConfig: daoConfigPDA,
         proposal: proposalPDA,
       })
       .signers([payer])
       .rpc();
 
-    // Wait for reveal_results callback
     await awaitComputationFinalization(
       provider,
       finalizeOffset,
@@ -419,31 +407,29 @@ describe("shadow-vote", () => {
       "confirmed"
     );
 
-    // --- Verify results ---
     proposal = await program.account.proposal.fetch(proposalPDA);
     expect(proposal.status).to.deep.equal({ finalized: {} });
 
-    const results = proposal.results.map((r: anchor.BN) => r.toNumber());
-    console.log("Results:", results.slice(0, 3));
-    // Each voter voted for a different option with weight 1
-    expect(results[0]).to.equal(1); // Red
-    expect(results[1]).to.equal(1); // Green
-    expect(results[2]).to.equal(1); // Blue
-    // Remaining slots should be zero
+    console.log("Raw results BN values:");
+    proposal.results.forEach((r: anchor.BN, i: number) =>
+      console.log(`  results[${i}] = ${r.toString(16)} (${r.toString(10)})`)
+    );
+
+    // Compare via BN.eq so we don't blow up on entries that overflow JS Number.
+    expect(proposal.results[0].eq(new anchor.BN(1)), "Red").to.be.true;
+    expect(proposal.results[1].eq(new anchor.BN(1)), "Green").to.be.true;
+    expect(proposal.results[2].eq(new anchor.BN(1)), "Blue").to.be.true;
     for (let i = 3; i < 10; i++) {
-      expect(results[i]).to.equal(0);
+      expect(
+        proposal.results[i].eq(new anchor.BN(0)),
+        `unused slot ${i}`
+      ).to.be.true;
     }
-    console.log("Results verified!");
   });
 
   // -----------------------------------------------------------------------
-  // Test: Double voting is prevented
-  // -----------------------------------------------------------------------
   it("Prevents double voting", async () => {
-    // Create a new proposal
-    const computationOffset = randomComputationOffset();
     const proposalId = new anchor.BN(1);
-
     const [proposalPDA] = PublicKey.findProgramAddressSync(
       [
         Buffer.from("proposal"),
@@ -454,35 +440,35 @@ describe("shadow-vote", () => {
     );
 
     const initTallyCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("init_tally"),
-      program.programId
+      program.programId,
+      compDefOffsetU32("init_tally")
     );
-    const computationAddress = getComputationAccAddress(
-      computationOffset,
-      mxeAddress
+    const createCompOffset = randomComputationOffset();
+    const createCompAddr = getComputationAccAddress(
+      clusterOffset,
+      createCompOffset
     );
 
     await program.methods
       .createProposal(
-        computationOffset,
+        createCompOffset,
         "Double vote test",
         "Testing double vote prevention.",
         ["Yes", "No"],
-        new anchor.BN(120) // 2 minute voting period
+        new anchor.BN(120)
       )
       .accounts({
         payer: payer.publicKey,
-        signPdaAccount: signPDA,
         mxeAccount: mxeAddress,
         mempoolAccount: mempoolAddress,
         executingPool: executingPoolAddress,
-        computationAccount: computationAddress,
+        computationAccount: createCompAddr,
         compDefAccount: initTallyCompDef,
         clusterAccount: clusterAddress,
-        poolAccount: arciumEnv.feePoolAddress,
-        arciumClock: arciumEnv.clockAddress,
+        poolAccount: feePoolAddress,
+        clockAccount: clockAddress,
         systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
+        arciumProgram: arciumProgramId,
         daoConfig: daoConfigPDA,
         proposal: proposalPDA,
       })
@@ -491,19 +477,15 @@ describe("shadow-vote", () => {
 
     await awaitComputationFinalization(
       provider,
-      computationOffset,
+      createCompOffset,
       program.programId,
       "confirmed"
     );
 
-    // First vote — should succeed
-    const voteOffset1 = randomComputationOffset();
-    const voteCompAddr1 = getComputationAccAddress(voteOffset1, mxeAddress);
     const addVoteCompDef = getCompDefAccAddress(
-      getCompDefAccOffset("add_vote"),
-      program.programId
+      program.programId,
+      compDefOffsetU32("add_vote")
     );
-
     const { publicKey: encPub, privateKey: encPriv } =
       deriveEncryptionKeypair(payer);
     const sharedSecret = x25519.getSharedSecret(encPriv, mxePublicKey);
@@ -524,9 +506,10 @@ describe("shadow-vote", () => {
       program.programId
     );
 
+    const vote1Offset = randomComputationOffset();
     await program.methods
       .castVote(
-        voteOffset1,
+        vote1Offset,
         proposalId,
         toBytes(choiceCiphertext, 32),
         toBytes(weightCiphertext, 32),
@@ -535,17 +518,16 @@ describe("shadow-vote", () => {
       )
       .accounts({
         payer: payer.publicKey,
-        signPdaAccount: signPDA,
         mxeAccount: mxeAddress,
         mempoolAccount: mempoolAddress,
         executingPool: executingPoolAddress,
-        computationAccount: voteCompAddr1,
+        computationAccount: getComputationAccAddress(clusterOffset, vote1Offset),
         compDefAccount: addVoteCompDef,
         clusterAccount: clusterAddress,
-        poolAccount: arciumEnv.feePoolAddress,
-        arciumClock: arciumEnv.clockAddress,
+        poolAccount: feePoolAddress,
+        clockAccount: clockAddress,
         systemProgram: SystemProgram.programId,
-        arciumProgram: arciumEnv.arciumProgramId,
+        arciumProgram: arciumProgramId,
         daoConfig: daoConfigPDA,
         proposal: proposalPDA,
         voteReceipt: receiptPDA,
@@ -556,19 +538,17 @@ describe("shadow-vote", () => {
 
     await awaitComputationFinalization(
       provider,
-      voteOffset1,
+      vote1Offset,
       program.programId,
       "confirmed"
     );
 
-    // Second vote — should fail (VoteReceipt already exists)
-    const voteOffset2 = randomComputationOffset();
-    const voteCompAddr2 = getComputationAccAddress(voteOffset2, mxeAddress);
-
+    const vote2Offset = randomComputationOffset();
+    let threw = false;
     try {
       await program.methods
         .castVote(
-          voteOffset2,
+          vote2Offset,
           proposalId,
           toBytes(choiceCiphertext, 32),
           toBytes(weightCiphertext, 32),
@@ -577,17 +557,19 @@ describe("shadow-vote", () => {
         )
         .accounts({
           payer: payer.publicKey,
-          signPdaAccount: signPDA,
           mxeAccount: mxeAddress,
           mempoolAccount: mempoolAddress,
           executingPool: executingPoolAddress,
-          computationAccount: voteCompAddr2,
+          computationAccount: getComputationAccAddress(
+            clusterOffset,
+            vote2Offset
+          ),
           compDefAccount: addVoteCompDef,
           clusterAccount: clusterAddress,
-          poolAccount: arciumEnv.feePoolAddress,
-          arciumClock: arciumEnv.clockAddress,
+          poolAccount: feePoolAddress,
+          clockAccount: clockAddress,
           systemProgram: SystemProgram.programId,
-          arciumProgram: arciumEnv.arciumProgramId,
+          arciumProgram: arciumProgramId,
           daoConfig: daoConfigPDA,
           proposal: proposalPDA,
           voteReceipt: receiptPDA,
@@ -595,12 +577,9 @@ describe("shadow-vote", () => {
         })
         .signers([payer])
         .rpc();
-
-      expect.fail("Should have thrown — double voting not allowed");
-    } catch (err: any) {
-      // VoteReceipt init fails because the account already exists
-      console.log("Double vote correctly rejected:", err.message?.slice(0, 80));
-      expect(err).to.exist;
+    } catch (_err) {
+      threw = true;
     }
+    expect(threw, "second vote should have failed").to.be.true;
   });
 });

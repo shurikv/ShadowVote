@@ -84,8 +84,7 @@ export function VotePanel({
       const nonce = new Uint8Array(randomBytes(16));
       const cipher = new RescueCipher(sharedSecret);
 
-      const choiceCt = cipher.encrypt([BigInt(selected)], nonce);
-      const weightCt = cipher.encrypt([1n], nonce); // weight = 1 for non-gated
+      const voteCt = cipher.encrypt([BigInt(selected), 1n], nonce); // weight = 1 for non-gated
 
       // Arcium environment
       const arciumEnv = await getArciumEnv(provider, programId);
@@ -123,8 +122,8 @@ export function VotePanel({
         .castVote(
           computationOffset,
           proposal.account.proposalId,
-          padTo(Array.from(choiceCt[0]), 32),
-          padTo(Array.from(weightCt[0]), 32),
+          padTo(Array.from(voteCt[0]), 32),
+          padTo(Array.from(voteCt[1]), 32),
           Array.from(encPubKey),
           Array.from(nonce)
         )
