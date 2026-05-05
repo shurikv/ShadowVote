@@ -9,6 +9,7 @@ import {
   RescueCipher,
   x25519,
 } from "@arcium-hq/client";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ProposalAccount } from "../hooks/useProposals";
 import { buildArciumContext, compDefAccount, padTo } from "../lib/arcium";
 
@@ -24,6 +25,8 @@ interface Props {
   provider: AnchorProvider;
   programId: PublicKey;
   daoConfigPDA: PublicKey;
+  /** DAO's gating mint, or PublicKey.default if the DAO is open. */
+  daoTokenMint: PublicKey;
   options: string[];
   onVoted: () => void;
 }
@@ -33,6 +36,7 @@ export function VotePanel({
   provider,
   programId,
   daoConfigPDA,
+  daoTokenMint,
   options,
   onVoted,
 }: Props) {
@@ -92,6 +96,14 @@ export function VotePanel({
         programId
       );
 
+      // Token-gated DAOs verify that voter holds the gating token; the
+      // handler reads the voter's ATA. For open DAOs (token_mint default)
+      // any account works because the handler skips the check.
+      const isGated = !daoTokenMint.equals(PublicKey.default);
+      const voterTokenAccount = isGated
+        ? getAssociatedTokenAddressSync(daoTokenMint, payer)
+        : SystemProgram.programId;
+
       await program.methods
         .castVote(
           computationOffset,
@@ -116,7 +128,7 @@ export function VotePanel({
           daoConfig: daoConfigPDA,
           proposal: proposal.publicKey,
           voteReceipt: receiptPDA,
-          voterTokenAccount: SystemProgram.programId,
+          voterTokenAccount,
         })
         .rpc();
 

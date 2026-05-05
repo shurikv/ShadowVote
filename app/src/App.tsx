@@ -146,6 +146,7 @@ function Dashboard() {
               provider={provider}
               programId={PROGRAM_ID}
               daoConfigPDA={daoConfigPDA}
+              daoTokenMint={dao.daoAccount?.tokenMint ?? PublicKey.default}
               onUpdate={refresh}
             />
           ))}

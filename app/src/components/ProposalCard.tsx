@@ -23,6 +23,7 @@ interface Props {
   provider: AnchorProvider;
   programId: PublicKey;
   daoConfigPDA: PublicKey;
+  daoTokenMint: PublicKey;
   onUpdate: () => void;
 }
 
@@ -31,6 +32,7 @@ export function ProposalCard({
   provider,
   programId,
   daoConfigPDA,
+  daoTokenMint,
   onUpdate,
 }: Props) {
   const p = proposal.account;
@@ -144,6 +146,7 @@ export function ProposalCard({
             provider={provider}
             programId={programId}
             daoConfigPDA={daoConfigPDA}
+            daoTokenMint={daoTokenMint}
             options={usedOptions}
             onVoted={onUpdate}
           />
