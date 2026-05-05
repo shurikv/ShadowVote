@@ -20,9 +20,10 @@ import { useProposals } from "./hooks/useProposals";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import "./App.css";
 
-// TODO: Replace with actual program ID after first `arcium build`
-const PROGRAM_ID = new PublicKey("11111111111111111111111111111111");
-const NETWORK = "http://localhost:8899"; // localnet; change for devnet
+const PROGRAM_ID = new PublicKey(
+  import.meta.env.VITE_PROGRAM_ID ?? "8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3"
+);
+const NETWORK = import.meta.env.VITE_NETWORK ?? "http://localhost:8899";
 
 function Dashboard() {
   const wallet = useAnchorWallet();

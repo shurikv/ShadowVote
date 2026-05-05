@@ -7,7 +7,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-shadow_vote = "11111111111111111111111111111111"
+shadow_vote = "8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3"
+
+[programs.devnet]
+shadow_vote = "8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3"
 
 [registry]
 url = "https://api.apr.dev"

@@ -9,17 +9,19 @@ pub mod handlers;
 pub mod state;
 
 use constants::*;
-use errors::ShadowVoteError;
+use errors::ErrorCode;
 use state::*;
 
-// Re-export handler account structs so Anchor can find them
-pub use handlers::callbacks::{AddVoteCallback, InitTallyCallback, RevealResultsCallback};
-pub use handlers::cast_vote::CastVote;
-pub use handlers::create_proposal::CreateProposal;
-pub use handlers::finalize_proposal::FinalizeProposal;
-pub use handlers::init_dao::InitDao;
+// Re-export handler account structs AND their Anchor-generated
+// `__client_accounts_*` modules so the #[program]/#[arcium_program] macros
+// can find them at crate root.
+pub use handlers::callbacks::*;
+pub use handlers::cast_vote::*;
+pub use handlers::create_proposal::*;
+pub use handlers::finalize_proposal::*;
+pub use handlers::init_dao::*;
 
-declare_id!("11111111111111111111111111111111");
+declare_id!("8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3");
 
 #[arcium_program]
 pub mod shadow_vote {
@@ -88,14 +90,14 @@ pub mod shadow_vote {
                 &ctx.accounts.cluster_account,
                 &ctx.accounts.computation_account,
             )
-            .map_err(|_| ShadowVoteError::AbortedComputation)?
+            .map_err(|_| ErrorCode::AbortedComputation)?
             .field_0;
 
         let proposal = &mut ctx.accounts.proposal;
         for i in 0..10 {
             proposal.encrypted_tally[i] = encrypted_output.ciphertexts[i];
         }
-        proposal.tally_nonce = encrypted_output.nonce;
+        proposal.tally_nonce = encrypted_output.nonce.to_le_bytes();
         proposal.initialized = true;
         Ok(())
     }
@@ -134,14 +136,14 @@ pub mod shadow_vote {
                 &ctx.accounts.cluster_account,
                 &ctx.accounts.computation_account,
             )
-            .map_err(|_| ShadowVoteError::AbortedComputation)?
+            .map_err(|_| ErrorCode::AbortedComputation)?
             .field_0;
 
         let proposal = &mut ctx.accounts.proposal;
         for i in 0..10 {
             proposal.encrypted_tally[i] = encrypted_output.ciphertexts[i];
         }
-        proposal.tally_nonce = encrypted_output.nonce;
+        proposal.tally_nonce = encrypted_output.nonce.to_le_bytes();
         Ok(())
     }
 
@@ -167,11 +169,11 @@ pub mod shadow_vote {
                 &ctx.accounts.cluster_account,
                 &ctx.accounts.computation_account,
             )
-            .map_err(|_| ShadowVoteError::AbortedComputation)?
+            .map_err(|_| ErrorCode::AbortedComputation)?
             .field_0;
 
         let proposal = &mut ctx.accounts.proposal;
-        proposal.results = result.counts;
+        proposal.results = result.field_0;
         proposal.status = ProposalStatus::Finalized;
         Ok(())
     }
@@ -186,20 +188,16 @@ pub mod shadow_vote {
 pub struct InitInitTallyCompDef<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(
-        init_if_needed,
-        space = 9,
-        payer = payer,
-        seeds = [&SIGN_PDA_SEED],
-        bump,
-        address = derive_sign_pda!(),
-    )]
-    pub sign_pda_account: Account<'info, ArciumSignerAccount>,
-    #[account(address = derive_mxe_pda!())]
+    #[account(mut, address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
     #[account(mut)]
     /// CHECK: comp_def_account
     pub comp_def_account: UncheckedAccount<'info>,
+    #[account(mut)]
+    /// CHECK: address_lookup_table
+    pub address_lookup_table: UncheckedAccount<'info>,
+    /// CHECK: lut_program
+    pub lut_program: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
 }
@@ -209,20 +207,16 @@ pub struct InitInitTallyCompDef<'info> {
 pub struct InitAddVoteCompDef<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(
-        init_if_needed,
-        space = 9,
-        payer = payer,
-        seeds = [&SIGN_PDA_SEED],
-        bump,
-        address = derive_sign_pda!(),
-    )]
-    pub sign_pda_account: Account<'info, ArciumSignerAccount>,
-    #[account(address = derive_mxe_pda!())]
+    #[account(mut, address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
     #[account(mut)]
     /// CHECK: comp_def_account
     pub comp_def_account: UncheckedAccount<'info>,
+    #[account(mut)]
+    /// CHECK: address_lookup_table
+    pub address_lookup_table: UncheckedAccount<'info>,
+    /// CHECK: lut_program
+    pub lut_program: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
 }
@@ -232,20 +226,16 @@ pub struct InitAddVoteCompDef<'info> {
 pub struct InitRevealResultsCompDef<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(
-        init_if_needed,
-        space = 9,
-        payer = payer,
-        seeds = [&SIGN_PDA_SEED],
-        bump,
-        address = derive_sign_pda!(),
-    )]
-    pub sign_pda_account: Account<'info, ArciumSignerAccount>,
-    #[account(address = derive_mxe_pda!())]
+    #[account(mut, address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
     #[account(mut)]
     /// CHECK: comp_def_account
     pub comp_def_account: UncheckedAccount<'info>,
+    #[account(mut)]
+    /// CHECK: address_lookup_table
+    pub address_lookup_table: UncheckedAccount<'info>,
+    /// CHECK: lut_program
+    pub lut_program: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
 }

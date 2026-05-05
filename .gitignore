@@ -28,10 +28,15 @@ node_modules/
 test-ledger/
 build/
 
+# Arcium build outputs
+artifacts/
+
 # Frontend
 app/node_modules/
 app/dist/
 app/.env
+app/.env.local
+app/.env.*.local
 
 # Plan file (local only)
 PLAN.md

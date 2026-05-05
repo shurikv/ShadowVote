@@ -2,8 +2,9 @@ use anchor_lang::prelude::*;
 use arcium_anchor::prelude::*;
 
 use crate::constants::*;
-use crate::errors::ShadowVoteError;
+use crate::errors::ErrorCode;
 use crate::state::*;
+use crate::{ID, ID_CONST};
 
 // ---------------------------------------------------------------------------
 // Callback account structs — 6 mandatory Arcium accounts in exact order,
@@ -24,7 +25,7 @@ pub struct InitTallyCallback<'info> {
     /// CHECK: computation_account
     pub computation_account: UncheckedAccount<'info>,
 
-    #[account(address = derive_cluster_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(address = derive_cluster_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     pub cluster_account: Account<'info, Cluster>,
 
     #[account(address = anchor_lang::solana_program::sysvar::instructions::ID)]
@@ -50,7 +51,7 @@ pub struct AddVoteCallback<'info> {
     /// CHECK: computation_account
     pub computation_account: UncheckedAccount<'info>,
 
-    #[account(address = derive_cluster_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(address = derive_cluster_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     pub cluster_account: Account<'info, Cluster>,
 
     #[account(address = anchor_lang::solana_program::sysvar::instructions::ID)]
@@ -76,7 +77,7 @@ pub struct RevealResultsCallback<'info> {
     /// CHECK: computation_account
     pub computation_account: UncheckedAccount<'info>,
 
-    #[account(address = derive_cluster_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(address = derive_cluster_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     pub cluster_account: Account<'info, Cluster>,
 
     #[account(address = anchor_lang::solana_program::sysvar::instructions::ID)]

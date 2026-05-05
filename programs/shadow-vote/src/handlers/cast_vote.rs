@@ -4,9 +4,10 @@ use arcium_anchor::prelude::*;
 use arcium_client::idl::arcium::types::CallbackAccount;
 
 use crate::constants::*;
-use crate::errors::ShadowVoteError;
+use crate::errors::ErrorCode;
 use crate::handlers::callbacks::AddVoteCallback;
 use crate::state::*;
+use crate::{ArciumSignerAccount, ID, ID_CONST};
 
 #[queue_computation_accounts("add_vote", payer)]
 #[derive(Accounts)]
@@ -29,31 +30,29 @@ pub struct CastVote<'info> {
     #[account(address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
 
-    #[account(mut, address = derive_mempool_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_mempool_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: mempool_account
     pub mempool_account: UncheckedAccount<'info>,
 
-    #[account(mut, address = derive_execpool_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_execpool_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: executing_pool
     pub executing_pool: UncheckedAccount<'info>,
 
-    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: computation_account
     pub computation_account: UncheckedAccount<'info>,
 
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_ADD_VOTE))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
 
-    #[account(mut, address = derive_cluster_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_cluster_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     pub cluster_account: Account<'info, Cluster>,
 
-    #[account(mut)]
-    /// CHECK: pool_account
-    pub pool_account: AccountInfo<'info>,
+    #[account(mut, address = ARCIUM_FEE_POOL_ACCOUNT_ADDRESS)]
+    pub pool_account: Account<'info, FeePool>,
 
-    #[account(mut)]
-    /// CHECK: arcium_clock
-    pub arcium_clock: AccountInfo<'info>,
+    #[account(mut, address = ARCIUM_CLOCK_ACCOUNT_ADDRESS)]
+    pub clock_account: Account<'info, ClockAccount>,
 
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
@@ -62,7 +61,7 @@ pub struct CastVote<'info> {
     #[account(
         seeds = [b"dao", dao_config.authority.as_ref()],
         bump = dao_config.bump,
-        constraint = dao_config.key() == proposal.dao @ ShadowVoteError::InvalidAuthority,
+        constraint = dao_config.key() == proposal.dao @ ErrorCode::InvalidAuthority,
     )]
     pub dao_config: Account<'info, DaoConfig>,
 
@@ -104,15 +103,15 @@ pub fn handler(
 
     require!(
         ctx.accounts.proposal.status == ProposalStatus::Active,
-        ShadowVoteError::ProposalNotActive
+        ErrorCode::ProposalNotActive
     );
     require!(
         ctx.accounts.proposal.initialized,
-        ShadowVoteError::ProposalNotInitialized
+        ErrorCode::ProposalNotInitialized
     );
     require!(
         clock.unix_timestamp < ctx.accounts.proposal.deadline,
-        ShadowVoteError::VotingEnded
+        ErrorCode::VotingEnded
     );
 
     // Token gating: validate voter holds tokens if DAO has a token_mint set
@@ -122,13 +121,13 @@ pub fn handler(
         let token_account = TokenAccount::try_deserialize(&mut data_slice)?;
         require!(
             token_account.owner == ctx.accounts.payer.key(),
-            ShadowVoteError::InvalidAuthority
+            ErrorCode::InvalidAuthority
         );
         require!(
             token_account.mint == ctx.accounts.dao_config.token_mint,
-            ShadowVoteError::InvalidTokenMint
+            ErrorCode::InvalidTokenMint
         );
-        require!(token_account.amount > 0, ShadowVoteError::InsufficientTokens);
+        require!(token_account.amount > 0, ErrorCode::InsufficientTokens);
     }
 
     // Capture keys before mutable borrows
@@ -142,11 +141,11 @@ pub fn handler(
     let computation_args = ArgBuilder::new()
         // Enc<Shared, VotePayload> — client-encrypted vote
         .x25519_pubkey(vote_encryption_pubkey)
-        .plaintext_u128(vote_nonce)
+        .plaintext_u128(u128::from_le_bytes(vote_nonce))
         .encrypted_u8(choice_ciphertext)  // VotePayload.choice
         .encrypted_u64(weight_ciphertext) // VotePayload.amount
         // Enc<Mxe, Tally> — on-chain encrypted tally
-        .plaintext_u128(tally_nonce)
+        .plaintext_u128(u128::from_le_bytes(tally_nonce))
         .account(proposal_key, TALLY_OFFSET, TALLY_SIZE)
         .build();
 

@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
 #[error_code]
-pub enum ShadowVoteError {
+pub enum ErrorCode {
     #[msg("Invalid authority")]
     InvalidAuthority,
     #[msg("The computation was aborted")]

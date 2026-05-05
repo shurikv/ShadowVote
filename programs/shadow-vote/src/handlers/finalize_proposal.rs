@@ -3,9 +3,10 @@ use arcium_anchor::prelude::*;
 use arcium_client::idl::arcium::types::CallbackAccount;
 
 use crate::constants::*;
-use crate::errors::ShadowVoteError;
+use crate::errors::ErrorCode;
 use crate::handlers::callbacks::RevealResultsCallback;
 use crate::state::*;
+use crate::{ArciumSignerAccount, ID, ID_CONST};
 
 #[queue_computation_accounts("reveal_results", payer)]
 #[derive(Accounts)]
@@ -28,31 +29,29 @@ pub struct FinalizeProposal<'info> {
     #[account(address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
 
-    #[account(mut, address = derive_mempool_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_mempool_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: mempool_account
     pub mempool_account: UncheckedAccount<'info>,
 
-    #[account(mut, address = derive_execpool_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_execpool_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: executing_pool
     pub executing_pool: UncheckedAccount<'info>,
 
-    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: computation_account
     pub computation_account: UncheckedAccount<'info>,
 
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_REVEAL_RESULTS))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
 
-    #[account(mut, address = derive_cluster_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_cluster_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     pub cluster_account: Account<'info, Cluster>,
 
-    #[account(mut)]
-    /// CHECK: pool_account
-    pub pool_account: AccountInfo<'info>,
+    #[account(mut, address = ARCIUM_FEE_POOL_ACCOUNT_ADDRESS)]
+    pub pool_account: Account<'info, FeePool>,
 
-    #[account(mut)]
-    /// CHECK: arcium_clock
-    pub arcium_clock: AccountInfo<'info>,
+    #[account(mut, address = ARCIUM_CLOCK_ACCOUNT_ADDRESS)]
+    pub clock_account: Account<'info, ClockAccount>,
 
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
@@ -61,7 +60,7 @@ pub struct FinalizeProposal<'info> {
     #[account(
         seeds = [b"dao", dao_config.authority.as_ref()],
         bump = dao_config.bump,
-        constraint = dao_config.key() == proposal.dao @ ShadowVoteError::InvalidAuthority,
+        constraint = dao_config.key() == proposal.dao @ ErrorCode::InvalidAuthority,
     )]
     pub dao_config: Account<'info, DaoConfig>,
 
@@ -87,16 +86,16 @@ pub fn handler(
 
     require!(
         proposal.status == ProposalStatus::Active,
-        ShadowVoteError::ProposalNotActive
+        ErrorCode::ProposalNotActive
     );
     require!(
         clock.unix_timestamp >= proposal.deadline,
-        ShadowVoteError::VotingNotEnded
+        ErrorCode::VotingNotEnded
     );
 
     // Build args for reveal_results(tally_ctxt: Enc<Mxe, Tally>)
     let computation_args = ArgBuilder::new()
-        .plaintext_u128(ctx.accounts.proposal.tally_nonce)
+        .plaintext_u128(u128::from_le_bytes(ctx.accounts.proposal.tally_nonce))
         .account(ctx.accounts.proposal.key(), TALLY_OFFSET, TALLY_SIZE)
         .build();
 

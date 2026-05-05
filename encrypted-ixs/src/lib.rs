@@ -6,14 +6,12 @@ mod circuits {
 
     /// Encrypted vote tally — fixed 10 slots (max options per proposal).
     /// Unused slots remain zero.
-    #[derive(Serialize, Deserialize, Clone)]
     pub struct Tally {
         pub counts: [u64; 10],
     }
 
     /// Client-encrypted vote: which option and how much weight.
     /// Choice is the option index (0-9), amount is token balance (or 1 if unweighted).
-    #[derive(Serialize, Deserialize, Clone)]
     pub struct VotePayload {
         pub choice: u8,
         pub amount: u64,
@@ -54,6 +52,6 @@ mod circuits {
     /// Called after voting deadline via finalize_proposal → queue_computation.
     #[instruction]
     pub fn reveal_results(tally_ctxt: Enc<Mxe, Tally>) -> Tally {
-        tally_ctxt.to_arcis()
+        tally_ctxt.to_arcis().reveal()
     }
 }

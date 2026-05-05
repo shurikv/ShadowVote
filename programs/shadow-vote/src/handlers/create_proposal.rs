@@ -3,9 +3,10 @@ use arcium_anchor::prelude::*;
 use arcium_client::idl::arcium::types::CallbackAccount;
 
 use crate::constants::*;
-use crate::errors::ShadowVoteError;
+use crate::errors::ErrorCode;
 use crate::handlers::callbacks::InitTallyCallback;
 use crate::state::*;
+use crate::{ArciumSignerAccount, ID, ID_CONST};
 
 #[queue_computation_accounts("init_tally", payer)]
 #[derive(Accounts)]
@@ -28,31 +29,29 @@ pub struct CreateProposal<'info> {
     #[account(address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
 
-    #[account(mut, address = derive_mempool_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_mempool_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: mempool_account
     pub mempool_account: UncheckedAccount<'info>,
 
-    #[account(mut, address = derive_execpool_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_execpool_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: executing_pool
     pub executing_pool: UncheckedAccount<'info>,
 
-    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account, ErrorCode::ClusterNotSet))]
     /// CHECK: computation_account
     pub computation_account: UncheckedAccount<'info>,
 
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_INIT_TALLY))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
 
-    #[account(mut, address = derive_cluster_pda!(mxe_account, ShadowVoteError::ClusterNotSet))]
+    #[account(mut, address = derive_cluster_pda!(mxe_account, ErrorCode::ClusterNotSet))]
     pub cluster_account: Account<'info, Cluster>,
 
-    #[account(mut)]
-    /// CHECK: pool_account
-    pub pool_account: AccountInfo<'info>,
+    #[account(mut, address = ARCIUM_FEE_POOL_ACCOUNT_ADDRESS)]
+    pub pool_account: Account<'info, FeePool>,
 
-    #[account(mut)]
-    /// CHECK: arcium_clock
-    pub arcium_clock: AccountInfo<'info>,
+    #[account(mut, address = ARCIUM_CLOCK_ACCOUNT_ADDRESS)]
+    pub clock_account: Account<'info, ClockAccount>,
 
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
@@ -89,11 +88,11 @@ pub fn handler(
 ) -> Result<()> {
     let clock = Clock::get()?;
 
-    require!(options.len() >= 2, ShadowVoteError::TooFewOptions);
-    require!(options.len() <= 10, ShadowVoteError::TooManyOptions);
+    require!(options.len() >= 2, ErrorCode::TooFewOptions);
+    require!(options.len() <= 10, ErrorCode::TooManyOptions);
     require!(
         duration >= ctx.accounts.dao_config.min_voting_period,
-        ShadowVoteError::VotingPeriodTooShort
+        ErrorCode::VotingPeriodTooShort
     );
 
     // Read values before mutable borrows
