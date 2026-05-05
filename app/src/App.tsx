@@ -1,20 +1,30 @@
 import { useMemo, useState } from "react";
 import {
-  ConnectionProvider,
-  WalletProvider,
+  ConnectionProvider as ConnectionProviderRaw,
+  WalletProvider as WalletProviderRaw,
   useWallet,
   useAnchorWallet,
 } from "@solana/wallet-adapter-react";
 import {
-  WalletModalProvider,
-  WalletMultiButton,
+  WalletModalProvider as WalletModalProviderRaw,
+  WalletMultiButton as WalletMultiButtonRaw,
 } from "@solana/wallet-adapter-react-ui";
+
+// wallet-adapter's provider components are typed against an FC shape that
+// React's JSX runtime narrows differently (Promise/bigint variants). Re-cast
+// here to keep the rest of the file readable instead of sprinkling `as any`.
+const ConnectionProvider = ConnectionProviderRaw as any;
+const WalletProvider = WalletProviderRaw as any;
+const WalletModalProvider = WalletModalProviderRaw as any;
+const WalletMultiButton = WalletMultiButtonRaw as any;
 import { PhantomWalletAdapter } from "@solana/wallet-adapter-wallets";
 import { clusterApiUrl, PublicKey } from "@solana/web3.js";
 import * as anchor from "@coral-xyz/anchor";
 
 import { CreateProposal } from "./components/CreateProposal";
+import { InitDaoPanel } from "./components/InitDaoPanel";
 import { ProposalCard } from "./components/ProposalCard";
+import { useDao } from "./hooks/useDao";
 import { useProposals } from "./hooks/useProposals";
 
 import "@solana/wallet-adapter-react-ui/styles.css";
@@ -48,6 +58,7 @@ function Dashboard() {
     return pda;
   }, [publicKey]);
 
+  const dao = useDao(provider, PROGRAM_ID, daoConfigPDA);
   const { proposals, loading, refresh } = useProposals(
     provider,
     PROGRAM_ID,
@@ -60,6 +71,33 @@ function Dashboard() {
         <h2>Connect your wallet to get started</h2>
         <p>ShadowVote uses encrypted MPC voting — your choice stays private.</p>
       </div>
+    );
+  }
+
+  if (dao.status === "loading") {
+    return <p className="loading">Loading DAO...</p>;
+  }
+
+  if (dao.status === "error") {
+    return (
+      <div className="connect-prompt">
+        <h2>Couldn't load your DAO</h2>
+        <p style={{ color: "#f87171" }}>{dao.error}</p>
+      </div>
+    );
+  }
+
+  if (dao.status === "missing") {
+    return (
+      <InitDaoPanel
+        provider={provider}
+        programId={PROGRAM_ID}
+        daoConfigPDA={daoConfigPDA}
+        onInitialized={() => {
+          dao.refresh();
+          refresh();
+        }}
+      />
     );
   }
 

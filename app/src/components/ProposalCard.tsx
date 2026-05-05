@@ -1,31 +1,20 @@
 import { useEffect, useState } from "react";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
-import * as anchor from "@coral-xyz/anchor";
 import { AnchorProvider, BN, Program } from "@coral-xyz/anchor";
 import { randomBytes } from "crypto";
 import {
   awaitComputationFinalization,
-  getCompDefAccOffset,
-  getCompDefAccAddress,
-  getMXEAccAddress,
-  getMempoolAccAddress,
-  getExecutingPoolAccAddress,
   getComputationAccAddress,
-  getClusterAccAddress,
-  getArciumEnv,
 } from "@arcium-hq/client";
 import { VotePanel } from "./VotePanel";
 import { ResultsChart } from "./ResultsChart";
 import { ProposalAccount } from "../hooks/useProposals";
+import { buildArciumContext, compDefAccount } from "../lib/arcium";
 
 let cachedIdl: any = null;
 async function getIdl(): Promise<any> {
   if (cachedIdl) return cachedIdl;
-  try {
-    cachedIdl = (await import("../idl/shadow_vote.json")).default;
-  } catch {
-    return null;
-  }
+  cachedIdl = (await import("../idl/shadow_vote.json")).default;
   return cachedIdl;
 }
 
@@ -52,7 +41,6 @@ export function ProposalCard({
   const [canFinalize, setCanFinalize] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
 
-  // Countdown timer
   useEffect(() => {
     function update() {
       const now = Date.now();
@@ -79,48 +67,30 @@ export function ProposalCard({
     setFinalizing(true);
     try {
       const idl = await getIdl();
-      if (!idl) throw new Error("IDL not found");
-
       const program = new Program(idl, provider);
       const payer = provider.wallet.publicKey;
 
-      const arciumEnv = await getArciumEnv(provider, programId);
-      const mxeAddress = getMXEAccAddress(programId);
-      const mempoolAddress = getMempoolAccAddress(mxeAddress);
-      const executingPoolAddress = getExecutingPoolAccAddress(mxeAddress);
-      const clusterAddress = getClusterAccAddress(mxeAddress);
-
-      const revealCompDef = getCompDefAccAddress(
-        getCompDefAccOffset("reveal_results"),
-        programId
-      );
-
+      const ax = buildArciumContext(programId);
       const computationOffset = new BN(randomBytes(8));
-      const computationAddress = getComputationAccAddress(
-        computationOffset,
-        mxeAddress
-      );
-
-      const [signPDA] = PublicKey.findProgramAddressSync(
-        [Buffer.from("sign")],
-        programId
+      const computationAccount = getComputationAccAddress(
+        ax.clusterOffset,
+        computationOffset
       );
 
       await program.methods
         .finalizeProposal(computationOffset, p.proposalId)
         .accounts({
           payer,
-          signPdaAccount: signPDA,
-          mxeAccount: mxeAddress,
-          mempoolAccount: mempoolAddress,
-          executingPool: executingPoolAddress,
-          computationAccount: computationAddress,
-          compDefAccount: revealCompDef,
-          clusterAccount: clusterAddress,
-          poolAccount: arciumEnv.feePoolAddress,
-          arciumClock: arciumEnv.clockAddress,
+          mxeAccount: ax.mxeAccount,
+          mempoolAccount: ax.mempoolAccount,
+          executingPool: ax.executingPool,
+          computationAccount,
+          compDefAccount: compDefAccount(programId, "reveal_results"),
+          clusterAccount: ax.clusterAccount,
+          poolAccount: ax.poolAccount,
+          clockAccount: ax.clockAccount,
           systemProgram: SystemProgram.programId,
-          arciumProgram: arciumEnv.arciumProgramId,
+          arciumProgram: ax.arciumProgramId,
           daoConfig: daoConfigPDA,
           proposal: proposal.publicKey,
         })

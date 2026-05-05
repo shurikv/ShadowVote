@@ -67,7 +67,7 @@ export function useProposals(
       // Fetch all Proposal accounts that belong to this DAO.
       // The `dao` field is at byte offset:
       //   discriminator(8) + bump(1) + encrypted_tally(320) + tally_nonce(16) = 345
-      const accounts = await program.account.proposal.all([
+      const accounts = await (program.account as any).proposal.all([
         {
           memcmp: {
             offset: 345,

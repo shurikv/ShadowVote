@@ -1,28 +1,17 @@
 import { useState } from "react";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
-import * as anchor from "@coral-xyz/anchor";
 import { AnchorProvider, BN, Program } from "@coral-xyz/anchor";
 import { randomBytes } from "crypto";
 import {
   awaitComputationFinalization,
-  getCompDefAccOffset,
-  getCompDefAccAddress,
-  getMXEAccAddress,
-  getMempoolAccAddress,
-  getExecutingPoolAccAddress,
   getComputationAccAddress,
-  getClusterAccAddress,
-  getArciumEnv,
 } from "@arcium-hq/client";
+import { buildArciumContext, compDefAccount } from "../lib/arcium";
 
 let cachedIdl: any = null;
 async function getIdl(): Promise<any> {
   if (cachedIdl) return cachedIdl;
-  try {
-    cachedIdl = (await import("../idl/shadow_vote.json")).default;
-  } catch {
-    return null;
-  }
+  cachedIdl = (await import("../idl/shadow_vote.json")).default;
   return cachedIdl;
 }
 
@@ -67,13 +56,12 @@ export function CreateProposal({
 
     try {
       const idl = await getIdl();
-      if (!idl) throw new Error("IDL not found — build the program first");
-
       const program = new Program(idl, provider);
       const payer = provider.wallet.publicKey;
 
-      // Fetch current proposal count to derive PDA
-      const dao: any = await program.account.daoConfig.fetch(daoConfigPDA);
+      const dao: any = await (program.account as any).daoConfig.fetch(
+        daoConfigPDA
+      );
       const proposalCount: BN = dao.proposalCount;
 
       const [proposalPDA] = PublicKey.findProgramAddressSync(
@@ -85,27 +73,11 @@ export function CreateProposal({
         programId
       );
 
-      // Arcium environment
-      const arciumEnv = await getArciumEnv(provider, programId);
-      const mxeAddress = getMXEAccAddress(programId);
-      const mempoolAddress = getMempoolAccAddress(mxeAddress);
-      const executingPoolAddress = getExecutingPoolAccAddress(mxeAddress);
-      const clusterAddress = getClusterAccAddress(mxeAddress);
-
-      const initTallyCompDef = getCompDefAccAddress(
-        getCompDefAccOffset("init_tally"),
-        programId
-      );
-
+      const ax = buildArciumContext(programId);
       const computationOffset = new BN(randomBytes(8));
-      const computationAddress = getComputationAccAddress(
-        computationOffset,
-        mxeAddress
-      );
-
-      const [signPDA] = PublicKey.findProgramAddressSync(
-        [Buffer.from("sign")],
-        programId
+      const computationAccount = getComputationAccAddress(
+        ax.clusterOffset,
+        computationOffset
       );
 
       const filteredOptions = options.filter((o) => o.trim().length > 0);
@@ -113,35 +85,31 @@ export function CreateProposal({
         throw new Error("At least 2 options required");
       }
 
-      const durationSeconds = durationMinutes * 60;
-
       await program.methods
         .createProposal(
           computationOffset,
           title,
           description,
           filteredOptions,
-          new BN(durationSeconds)
+          new BN(durationMinutes * 60)
         )
         .accounts({
           payer,
-          signPdaAccount: signPDA,
-          mxeAccount: mxeAddress,
-          mempoolAccount: mempoolAddress,
-          executingPool: executingPoolAddress,
-          computationAccount: computationAddress,
-          compDefAccount: initTallyCompDef,
-          clusterAccount: clusterAddress,
-          poolAccount: arciumEnv.feePoolAddress,
-          arciumClock: arciumEnv.clockAddress,
+          mxeAccount: ax.mxeAccount,
+          mempoolAccount: ax.mempoolAccount,
+          executingPool: ax.executingPool,
+          computationAccount,
+          compDefAccount: compDefAccount(programId, "init_tally"),
+          clusterAccount: ax.clusterAccount,
+          poolAccount: ax.poolAccount,
+          clockAccount: ax.clockAccount,
           systemProgram: SystemProgram.programId,
-          arciumProgram: arciumEnv.arciumProgramId,
+          arciumProgram: ax.arciumProgramId,
           daoConfig: daoConfigPDA,
           proposal: proposalPDA,
         })
         .rpc();
 
-      // Wait for init_tally MPC callback
       await awaitComputationFinalization(
         provider,
         computationOffset,
@@ -152,7 +120,7 @@ export function CreateProposal({
       onCreated();
     } catch (err: any) {
       console.error("Create proposal failed:", err);
-      setError(err.message || "Failed to create proposal");
+      setError(err?.message ?? "Failed to create proposal");
     } finally {
       setLoading(false);
     }

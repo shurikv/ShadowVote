@@ -2,38 +2,21 @@ import { useState } from "react";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { AnchorProvider, BN, Program } from "@coral-xyz/anchor";
 import { randomBytes, createHash } from "crypto";
-import nacl from "tweetnacl";
 import {
   awaitComputationFinalization,
-  getCompDefAccOffset,
-  getCompDefAccAddress,
-  getMXEAccAddress,
-  getMXEPublicKey,
-  getMempoolAccAddress,
-  getExecutingPoolAccAddress,
   getComputationAccAddress,
-  getClusterAccAddress,
-  getArciumEnv,
+  getMXEPublicKey,
   RescueCipher,
   x25519,
 } from "@arcium-hq/client";
 import { ProposalAccount } from "../hooks/useProposals";
+import { buildArciumContext, compDefAccount, padTo } from "../lib/arcium";
 
 let cachedIdl: any = null;
 async function getIdl(): Promise<any> {
   if (cachedIdl) return cachedIdl;
-  try {
-    cachedIdl = (await import("../idl/shadow_vote.json")).default;
-  } catch {
-    return null;
-  }
+  cachedIdl = (await import("../idl/shadow_vote.json")).default;
   return cachedIdl;
-}
-
-function padTo(arr: number[], len: number): number[] {
-  const out = new Array(len).fill(0);
-  for (let i = 0; i < Math.min(arr.length, len); i++) out[i] = arr[i];
-  return out;
 }
 
 interface Props {
@@ -65,48 +48,39 @@ export function VotePanel({
 
     try {
       const idl = await getIdl();
-      if (!idl) throw new Error("IDL not found");
-
       const program = new Program(idl, provider);
       const payer = provider.wallet.publicKey;
 
-      // Derive encryption keys from wallet
-      // Note: in a real app, the wallet adapter doesn't expose the secretKey.
-      // For hackathon demo, we use signMessage as the entropy source.
+      // Wallet adapters never expose the secret key, so we derive a
+      // per-wallet X25519 keypair from a deterministic signMessage hash.
       const message = Buffer.from("shadow-vote-encryption-key-v1");
-      const signedMessage = await provider.wallet.signMessage(message);
-      const hash = createHash("sha256").update(signedMessage).digest();
+      // signMessage is on the underlying adapter, not on AnchorProvider.wallet.
+      const signMessage = (provider.wallet as any).signMessage as
+        | ((msg: Uint8Array) => Promise<Uint8Array>)
+        | undefined;
+      if (!signMessage) {
+        throw new Error("Connected wallet does not support signMessage");
+      }
+      const signed = await signMessage(message);
+      const hash = createHash("sha256").update(signed).digest();
       const encPrivKey = new Uint8Array(hash.slice(0, 32));
       const encPubKey = x25519.getPublicKey(encPrivKey);
 
       const mxePubKey = await getMXEPublicKey(provider, programId);
+      if (!mxePubKey) throw new Error("MXE public key not yet provisioned");
       const sharedSecret = x25519.getSharedSecret(encPrivKey, mxePubKey);
       const nonce = new Uint8Array(randomBytes(16));
       const cipher = new RescueCipher(sharedSecret);
 
-      const voteCt = cipher.encrypt([BigInt(selected), 1n], nonce); // weight = 1 for non-gated
+      // Pack [choice, weight] into a single two-element RescueCipher stream
+      // (the encrypted-ix expects them aligned in the same payload).
+      const voteCt = cipher.encrypt([BigInt(selected), 1n], nonce);
 
-      // Arcium environment
-      const arciumEnv = await getArciumEnv(provider, programId);
-      const mxeAddress = getMXEAccAddress(programId);
-      const mempoolAddress = getMempoolAccAddress(mxeAddress);
-      const executingPoolAddress = getExecutingPoolAccAddress(mxeAddress);
-      const clusterAddress = getClusterAccAddress(mxeAddress);
-
-      const addVoteCompDef = getCompDefAccAddress(
-        getCompDefAccOffset("add_vote"),
-        programId
-      );
-
+      const ax = buildArciumContext(programId);
       const computationOffset = new BN(randomBytes(8));
-      const computationAddress = getComputationAccAddress(
-        computationOffset,
-        mxeAddress
-      );
-
-      const [signPDA] = PublicKey.findProgramAddressSync(
-        [Buffer.from("sign")],
-        programId
+      const computationAccount = getComputationAccAddress(
+        ax.clusterOffset,
+        computationOffset
       );
 
       const [receiptPDA] = PublicKey.findProgramAddressSync(
@@ -129,17 +103,16 @@ export function VotePanel({
         )
         .accounts({
           payer,
-          signPdaAccount: signPDA,
-          mxeAccount: mxeAddress,
-          mempoolAccount: mempoolAddress,
-          executingPool: executingPoolAddress,
-          computationAccount: computationAddress,
-          compDefAccount: addVoteCompDef,
-          clusterAccount: clusterAddress,
-          poolAccount: arciumEnv.feePoolAddress,
-          arciumClock: arciumEnv.clockAddress,
+          mxeAccount: ax.mxeAccount,
+          mempoolAccount: ax.mempoolAccount,
+          executingPool: ax.executingPool,
+          computationAccount,
+          compDefAccount: compDefAccount(programId, "add_vote"),
+          clusterAccount: ax.clusterAccount,
+          poolAccount: ax.poolAccount,
+          clockAccount: ax.clockAccount,
           systemProgram: SystemProgram.programId,
-          arciumProgram: arciumEnv.arciumProgramId,
+          arciumProgram: ax.arciumProgramId,
           daoConfig: daoConfigPDA,
           proposal: proposal.publicKey,
           voteReceipt: receiptPDA,
@@ -147,7 +120,6 @@ export function VotePanel({
         })
         .rpc();
 
-      // Wait for MPC callback
       await awaitComputationFinalization(
         provider,
         computationOffset,
@@ -159,11 +131,11 @@ export function VotePanel({
       onVoted();
     } catch (err: any) {
       console.error("Vote failed:", err);
-      if (err.message?.includes("already in use")) {
+      if (String(err?.message ?? "").includes("already in use")) {
         setError("You have already voted on this proposal.");
         setVoted(true);
       } else {
-        setError(err.message || "Vote failed");
+        setError(err?.message ?? "Vote failed");
       }
     } finally {
       setLoading(false);
@@ -199,7 +171,13 @@ export function VotePanel({
       </div>
 
       {error && (
-        <p style={{ color: "#f87171", fontSize: "0.85rem", marginBottom: "0.5rem" }}>
+        <p
+          style={{
+            color: "#f87171",
+            fontSize: "0.85rem",
+            marginBottom: "0.5rem",
+          }}
+        >
           {error}
         </p>
       )}
