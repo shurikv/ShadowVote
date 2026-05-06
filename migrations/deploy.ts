@@ -1,25 +1,21 @@
 import * as anchor from "@coral-xyz/anchor";
-import { Program } from "@coral-xyz/anchor";
+import { BN, Program } from "@coral-xyz/anchor";
 import { ShadowVote } from "../target/types/shadow_vote";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { readFileSync } from "fs";
 import path from "path";
 import {
+  getArciumProgram,
   getArciumProgramId,
   getCompDefAccAddress,
   getCompDefAccOffset,
+  getLookupTableAddress,
   getMXEAccAddress,
   uploadCircuit,
 } from "@arcium-hq/client";
 
-// MXE LUT and LUT program addresses required by init_comp_def in
-// arcium-anchor 0.9.6. The MXE LUT is provisioned at genesis on
-// localnet and at first deploy on devnet/mainnet.
 const LUT_PROGRAM_ID = new PublicKey(
   "AddressLookupTab1e1111111111111111111111111"
-);
-const MXE_LUT_ADDRESS = new PublicKey(
-  "321ePuwEj5AJLSTHYYA21a6VJowrdTtAuqkvARnJAEf2"
 );
 
 function compDefOffsetU32(circuitName: string): number {
@@ -40,7 +36,20 @@ module.exports = async function (provider: anchor.AnchorProvider) {
   const arciumProgramId = getArciumProgramId();
   const mxeAccount = getMXEAccAddress(program.programId);
 
+  // The MXE LUT lives at a per-deployment address derived from the MXE's
+  // lutOffsetSlot (set at `arcium deploy` time, frozen on the MXE account).
+  // Fetch it from the chain rather than hardcoding.
+  const arciumProgram = getArciumProgram(provider);
+  const mxe: any = await arciumProgram.account.mxeAccount.fetch(mxeAccount);
+  const lutOffsetSlot: BN = mxe.lutOffsetSlot;
+  const mxeLutAddress = getLookupTableAddress(
+    program.programId,
+    lutOffsetSlot
+  );
+
   console.log(`Bootstrapping ${program.programId.toBase58()}...`);
+  console.log(`  MXE: ${mxeAccount.toBase58()}`);
+  console.log(`  MXE LUT (slot ${lutOffsetSlot.toString()}): ${mxeLutAddress.toBase58()}`);
 
   for (const [name, method] of CIRCUITS) {
     const compDefAccount = getCompDefAccAddress(
@@ -54,7 +63,7 @@ module.exports = async function (provider: anchor.AnchorProvider) {
           payer,
           mxeAccount,
           compDefAccount,
-          addressLookupTable: MXE_LUT_ADDRESS,
+          addressLookupTable: mxeLutAddress,
           lutProgram: LUT_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
           arciumProgram: arciumProgramId,
@@ -75,13 +84,44 @@ module.exports = async function (provider: anchor.AnchorProvider) {
     const rawCircuit = readFileSync(
       path.resolve(__dirname, "..", "build", `${name}.arcis`)
     );
-    const sigs = await uploadCircuit(
-      provider,
-      name,
-      program.programId,
-      new Uint8Array(rawCircuit),
-      false
-    );
+    // Public devnet RPC rate-limits and flakes on chunked uploads:
+    // - Throttle chunkSize way down from the default 500 to dodge 429s.
+    // - Wrap in a retry loop because finalize txs frequently fail with
+    //   "Blockhash not found" when the upload phase runs slowly. The
+    //   uploadCircuit call is idempotent — already-finalized circuits
+    //   short-circuit, already-written chunks are skipped via
+    //   EmbiggenRawCircuitAcc length checks.
+    let sigs: string[] = [];
+    let lastErr: any = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      try {
+        sigs = await uploadCircuit(
+          provider,
+          name,
+          program.programId,
+          new Uint8Array(rawCircuit),
+          false,
+          5
+        );
+        lastErr = null;
+        break;
+      } catch (e: any) {
+        lastErr = e;
+        const msg = String(e?.message ?? "");
+        const transient =
+          msg.includes("Blockhash not found") ||
+          msg.includes("Too Many Requests") ||
+          msg.includes("429") ||
+          msg.includes("not confirmed in") ||
+          msg.includes("TransactionExpired");
+        if (!transient) throw e;
+        console.log(
+          `  ! upload ${name} attempt ${attempt}/5 hit transient RPC error: ${msg.slice(0, 60)}; retrying`
+        );
+        await new Promise((r) => setTimeout(r, 5_000 * attempt));
+      }
+    }
+    if (lastErr) throw lastErr;
     if (sigs.length === 0) {
       console.log(`  = circuit ${name} already finalized; skipping upload`);
     } else {

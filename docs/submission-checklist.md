@@ -28,12 +28,11 @@ As of `git log -1 --format=%h`, run through this before hitting submit.
 
 ## Deploy (when cluster offset is available)
 
-- [ ] `solana balance` ≥ 6 SOL on devnet wallet
-- [ ] `target/deploy/shadow_vote-keypair.json` backed up to a non-repo location (e.g. `~/.shadowvote-backup/`)
-- [ ] `arcium deploy -k ~/.config/solana/id.json -o <OFFSET> -r 5 -p target/deploy/shadow_vote-keypair.json -n shadow_vote -u devnet` succeeded
-- [ ] `anchor run deploy --provider.cluster devnet` finished (3 comp_defs initialized + circuits uploaded)
-- [ ] Devnet program visible at `https://explorer.solana.com/address/<PROGRAM_ID>?cluster=devnet`
-- [ ] Frontend `app/.env.local` updated to point at devnet
+- [x] `target/deploy/shadow_vote-keypair.json` backed up to `~/.shadowvote-backup/`
+- [x] `arcium deploy -k ~/.config/solana/id.json -o 456 -r 4 -p target/deploy/shadow_vote-keypair.json -n shadow_vote -u devnet` succeeded
+- [x] `anchor migrate --provider.cluster devnet` finished (3 comp_defs initialized + circuits uploaded + finalized)
+- [x] Devnet program live: https://explorer.solana.com/address/8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3?cluster=devnet
+- [ ] Frontend `app/.env.local` updated to point at devnet (`VITE_NETWORK=https://api.devnet.solana.com`)
 - [ ] Manual UI walk on devnet: connect Phantom (Devnet) → Init DAO → Create proposal → Vote → Finalize → results render
 
 ## Demo + submission

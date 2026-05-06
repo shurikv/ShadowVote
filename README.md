@@ -28,7 +28,7 @@ Three of the four are hard or impossible with pure ZK approaches.
 |---|---|
 | Integration tests | **3/3 passing** (`arcium test`) — full create → vote × 3 → finalize → plaintext-results cycle |
 | Local demo (`arcium localnet`) | Working end-to-end |
-| Devnet program ID | `8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3` (build artifact; live deploy pending an Arcium devnet cluster offset) |
+| Devnet program ID | [`8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3`](https://explorer.solana.com/address/8Wgjx8FNDNPoZKGuJ787Qn33MUDHgL937tFnPyZ1Qfx3?cluster=devnet) (live, MXE on cluster offset 456) |
 | Demo video | TODO — script in [`docs/demo-script.md`](./docs/demo-script.md) |
 
 ## Architecture
@@ -132,23 +132,27 @@ bash scripts/run-tests.bash       # equivalent
 
 ## Deploy
 
-`arcium deploy` (0.9.7) requires the offset of a registered MPC cluster:
+ShadowVote is deployed to devnet at the program ID above; the steps below let you re-deploy your own copy.
 
 ```bash
 arcium deploy \
   --keypair-path ~/.config/solana/id.json \
-  --cluster-offset <CLUSTER_OFFSET> \
-  --recovery-set-size 5 \
+  --cluster-offset 456 \
+  --recovery-set-size 4 \
   --program-keypair target/deploy/shadow_vote-keypair.json \
   --program-name shadow_vote \
-  -u devnet                       # or mainnet, localnet
+  -u devnet
 ```
 
-Then run the migration to bootstrap computation definitions:
+`456` is the public Arcium devnet cluster used by this project; `4` is its current recovery-set size (it has 4 recovery peers — using `5` will fail with "Only 4 new recovery peers were found, but 5 were requested"). Total cost: ~7 SOL of devnet airdrop, mostly rent for the on-chain raw circuit accounts.
+
+Then run the migration to bootstrap computation definitions and upload the three circuits:
 
 ```bash
-anchor run deploy --provider.cluster devnet
+anchor migrate --provider.cluster devnet
 ```
+
+The migration script is idempotent (re-running picks up any phase that didn't finish) and includes a retry loop for the public devnet RPC's blockhash flakes and 30-second confirm timeouts.
 
 ## References
 
